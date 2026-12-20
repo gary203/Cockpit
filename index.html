@@ -11,8 +11,8 @@
 <link rel="icon" type="image/png" sizes="180x180" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
 <title>Finances</title>
-<style>
-  * { box-sizing: border-box; }
+<style id="shellStyle">
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0;
     padding: 0;
@@ -24,44 +24,62 @@
     color: #1f4e79;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   }
-  iframe {
-    position: fixed;
-    inset: 0;
+  #root {
     width: 100%;
     height: 100%;
-    border: 0;
-    display: block;
-    background: #f1f5f9;
   }
-  #setup {
+  #setupWrap {
+    position: fixed;
+    inset: 0;
+    background: #2b5c8f;
     display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 9999;
+  }
+  #setupCard {
+    width: 100%;
     max-width: 420px;
-    margin: 48px auto;
     padding: 20px;
     background: #fffae6;
     border: 1.5px solid #dfc470;
     border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.22);
   }
-  h2 {
+  #setupCard h2 {
     margin: 0 0 8px 0;
     font-size: 18px;
     color: #1f4e79;
   }
-  p {
+  #setupCard p {
     margin: 0 0 12px 0;
     font-size: 14px;
-    line-height: 1.4;
+    line-height: 1.42;
     color: #1e3a5f;
   }
-  input {
+  #urlInput {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid #cbd5e1;
     border-radius: 8px;
     font-size: 14px;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
+    background: #ffffff;
+    color: #1f4e79;
   }
-  button {
+  #statusBox {
+    display: none;
+    margin: 0 0 10px 0;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: #fff1f2;
+    border: 1px solid #fecdd3;
+    color: #c5221f;
+    font-size: 13px;
+    line-height: 1.38;
+  }
+  #bindBtn {
     width: 100%;
     padding: 11px;
     background: #2b5c8f;
@@ -75,52 +93,168 @@
 </style>
 </head>
 <body>
-<iframe id="cockpitFrame" title="Finances"></iframe>
-<div id="setup">
-  <h2>Finances One-Time iPhone Bind</h2>
-  <p>Paste your deployed Apps Script Web App URL once below. It stays strictly in this iPhone's local storage (never stored in GitHub).</p>
-  <input id="urlInput" type="url" placeholder="Paste Apps Script /exec URL here" autocomplete="off" autocapitalize="off" spellcheck="false">
-  <button onclick="saveUrl()">Bind &amp; Launch Finances</button>
+<div id="root"></div>
+<div id="setupWrap">
+  <div id="setupCard">
+    <h2>Finances Native iPhone Bind</h2>
+    <p>Paste your key-protected V5.9.0 JSON URL once below. Runs natively with zero iframe, zero 401 cookie block, and zero secrets stored in GitHub.</p>
+    <input id="urlInput" type="url" placeholder="Paste /exec?fmt=pwa&amp;k=... URL here" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div id="statusBox"></div>
+    <button id="bindBtn" onclick="saveAndConnect()">Connect &amp; Launch Finances</button>
+  </div>
 </div>
 <script>
-var KEY = "fin_webapp_exec_url";
-function normalizeExecUrl(u) {
-  var s = String(u || "").trim();
-  if (!s) return "";
-  if (s.indexOf("wrap=1") === -1) {
-    s += (s.indexOf("?") === -1 ? "?wrap=1" : "&wrap=1");
+var URL_STORAGE_KEY = "fin_pwa_api_url_v590";
+var CACHE_STORAGE_KEY = "fin_pwa_cache_v590";
+var mountedOnce = false;
+
+function buildModeUrl(raw, fmtVal) {
+  var clean = String(raw || "").replace(/\s+/g, "").trim();
+  if (!clean) return "";
+  try {
+    var u = new URL(clean);
+    u.searchParams.set("fmt", fmtVal);
+    return u.toString();
+  } catch (e) {
+    return "";
   }
-  return s;
 }
-function launch(u) {
-  var frame = document.getElementById("cockpitFrame");
-  document.getElementById("setup").style.display = "none";
-  frame.style.display = "block";
-  frame.src = normalizeExecUrl(u);
-}
-function saveUrl() {
-  var raw = document.getElementById("urlInput").value.trim();
-  if (!raw) return;
-  try { localStorage.setItem(KEY, raw); } catch (e) {}
-  launch(raw);
-}
-(function() {
-  var h = (window.location.hash || "").replace(/^#/, "").trim();
-  if (h && h.indexOf("u=") === 0) {
-    var dec = decodeURIComponent(h.slice(2));
-    try {
-      localStorage.setItem(KEY, dec);
-      history.replaceState(null, "", window.location.pathname);
-    } catch (e) {}
-  }
-  var saved = "";
-  try { saved = localStorage.getItem(KEY) || ""; } catch (e2) {}
-  if (saved) {
-    launch(saved);
+
+function showSetup(errMsg, prefill) {
+  var wrap = document.getElementById("setupWrap");
+  var st = document.getElementById("statusBox");
+  var inp = document.getElementById("urlInput");
+  if (prefill && !inp.value) inp.value = prefill;
+  if (errMsg) {
+    st.textContent = errMsg;
+    st.style.display = "block";
   } else {
-    document.getElementById("cockpitFrame").style.display = "none";
-    document.getElementById("setup").style.display = "block";
+    st.style.display = "none";
   }
+  wrap.style.display = "flex";
+}
+
+function hideSetup() {
+  document.getElementById("setupWrap").style.display = "none";
+}
+
+function mountBundle(bundle, dataObj, jsonRefreshUrl) {
+  if (!bundle || !bundle.css || !bundle.body || !bundle.js) return false;
+  var stEl = document.getElementById("cockpitBundleStyle");
+  if (!stEl) {
+    stEl = document.createElement("style");
+    stEl.id = "cockpitBundleStyle";
+    document.head.appendChild(stEl);
+  }
+  stEl.textContent = bundle.css;
+  window.__FINANCES_INITIAL_DATA__ = dataObj || {};
+  window.__FINANCES_API_URL__ = jsonRefreshUrl;
+  window.__FINANCES_SAVE_CACHE_DATA__ = function(freshData) {
+    try {
+      var rawC = localStorage.getItem(CACHE_STORAGE_KEY);
+      var parsedC = rawC ? JSON.parse(rawC) : { bundle: bundle };
+      parsedC.data = freshData;
+      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(parsedC));
+    } catch (ce) {}
+  };
+  document.getElementById("root").innerHTML = bundle.body;
+  var fn = new Function(bundle.js);
+  fn();
+  mountedOnce = true;
+  hideSetup();
+  return true;
+}
+
+function connectWithUrl(rawUrl, isBackground) {
+  var pwaUrl = buildModeUrl(rawUrl, "pwa");
+  var jsonUrl = buildModeUrl(rawUrl, "json");
+  if (!pwaUrl || pwaUrl.indexOf("k=") === -1) {
+    if (!isBackground) {
+      showSetup("Paste the full V5.9.0 URL including ?fmt=pwa&k=...", rawUrl);
+    }
+    return;
+  }
+  var btn = document.getElementById("bindBtn");
+  if (!isBackground && btn) btn.textContent = "Connecting...";
+  var sep = pwaUrl.indexOf("?") === -1 ? "?" : "&";
+  fetch(pwaUrl + sep + "_ts=" + Date.now(), { method: "GET", redirect: "follow" })
+    .then(function(r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    })
+    .then(function(payload) {
+      if (btn) btn.textContent = "Connect & Launch Finances";
+      if (!payload || !payload.ok || !payload.bundle) {
+        throw new Error((payload && payload.error) ? payload.error : "Invalid response");
+      }
+      try {
+        localStorage.setItem(URL_STORAGE_KEY, pwaUrl);
+        localStorage.removeItem("fin_webapp_exec_url");
+        localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify({
+          bundle: payload.bundle,
+          data: payload.data || {}
+        }));
+      } catch (se) {}
+      if (mountedOnce && typeof window.__FINANCES_SET_DATA__ === "function" && payload.bundle.ver === window.__FINANCES_VER__) {
+        window.__FINANCES_API_URL__ = jsonUrl;
+        window.__FINANCES_SET_DATA__(payload.data);
+        hideSetup();
+      } else {
+        window.__FINANCES_VER__ = payload.bundle.ver;
+        mountBundle(payload.bundle, payload.data, jsonUrl);
+      }
+    })
+    .catch(function(err) {
+      if (btn) btn.textContent = "Connect & Launch Finances";
+      if (!isBackground && !mountedOnce) {
+        showSetup(
+          "Could not reach Apps Script JSON (" + (err && err.message ? err.message : "blocked") + "). Confirm Finances V5.9.0 is deployed with 'Who has access: Anyone' (protected by your 64-char key), then tap Connect.",
+          pwaUrl
+        );
+      }
+    });
+}
+
+function saveAndConnect() {
+  var val = document.getElementById("urlInput").value;
+  connectWithUrl(val, false);
+}
+
+(function boot() {
+  try {
+    var h = (window.location.hash || "").replace(/^#/, "").trim();
+    if (h.indexOf("u=") === 0) {
+      var fromHash = decodeURIComponent(h.slice(2));
+      if (fromHash.indexOf("k=") !== -1) {
+        localStorage.setItem(URL_STORAGE_KEY, buildModeUrl(fromHash, "pwa"));
+        history.replaceState(null, "", window.location.pathname);
+      }
+    }
+  } catch (he) {}
+
+  var savedUrl = "";
+  try { savedUrl = localStorage.getItem(URL_STORAGE_KEY) || ""; } catch (e1) {}
+
+  if (!savedUrl || savedUrl.indexOf("k=") === -1) {
+    showSetup("", "");
+    return;
+  }
+
+  var jsonUrl = buildModeUrl(savedUrl, "json");
+  try {
+    var rawCache = localStorage.getItem(CACHE_STORAGE_KEY);
+    if (rawCache) {
+      var parsed = JSON.parse(rawCache);
+      if (parsed && parsed.bundle && parsed.data) {
+        window.__FINANCES_VER__ = parsed.bundle.ver;
+        mountBundle(parsed.bundle, parsed.data, jsonUrl);
+        connectWithUrl(savedUrl, true);
+        return;
+      }
+    }
+  } catch (ce) {}
+
+  connectWithUrl(savedUrl, false);
 })();
 </script>
 </body>
