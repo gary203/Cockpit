@@ -138,6 +138,35 @@ function hideSetup() {
   document.getElementById("setupWrap").style.display = "none";
 }
 
+function wireNwPrivacyTapV651() {
+  var maskStyle = document.getElementById("nwPrivacyStyleV651");
+  if (!maskStyle) {
+    maskStyle = document.createElement("style");
+    maskStyle.id = "nwPrivacyStyleV651";
+    maskStyle.textContent = ".nw-badge { cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; } .nw-badge.nw-masked { color: var(--y3, #ffe9a8) !important; }";
+    document.head.appendChild(maskStyle);
+  }
+  var badge = document.getElementById("nwBadge");
+  if (!badge) return;
+  var applyM = function() {
+    var m = true;
+    try { m = localStorage.getItem("fin_nw_masked_v651") !== "0"; } catch (e) {}
+    if (m) badge.classList.add("nw-masked");
+    else badge.classList.remove("nw-masked");
+  };
+  applyM();
+  if (!badge.getAttribute("data-nw-tap")) {
+    badge.setAttribute("data-nw-tap", "1");
+    badge.removeAttribute("onclick");
+    badge.addEventListener("click", function(ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      var cur = badge.classList.contains("nw-masked");
+      try { localStorage.setItem("fin_nw_masked_v651", cur ? "0" : "1"); } catch (e) {}
+      applyM();
+    });
+  }
+}
+
 function mountBundle(bundle, dataObj, jsonRefreshUrl) {
   if (!bundle || !bundle.css || !bundle.body || !bundle.js) return false;
   var stEl = document.getElementById("cockpitBundleStyle");
@@ -160,6 +189,7 @@ function mountBundle(bundle, dataObj, jsonRefreshUrl) {
   document.getElementById("root").innerHTML = bundle.body;
   var fn = new Function(bundle.js);
   fn();
+  wireNwPrivacyTapV651();
   mountedOnce = true;
   hideSetup();
   return true;
@@ -198,6 +228,7 @@ function connectWithUrl(rawUrl, isBackground) {
       if (mountedOnce && typeof window.__FINANCES_SET_DATA__ === "function" && payload.bundle.ver === window.__FINANCES_VER__) {
         window.__FINANCES_API_URL__ = jsonUrl;
         window.__FINANCES_SET_DATA__(payload.data);
+        wireNwPrivacyTapV651();
         hideSetup();
       } else {
         window.__FINANCES_VER__ = payload.bundle.ver;
@@ -247,7 +278,7 @@ function saveAndConnect() {
       var parsed = JSON.parse(rawCache);
       if (parsed && parsed.bundle && parsed.data) {
         window.__FINANCES_VER__ = parsed.bundle.ver;
-        mountBundle(parsed.bundle, parsed.data, jsonUrl);
+        mountBundle(parsed.bundle, payload_data_or_empty(parsed.data), jsonUrl);
         connectWithUrl(savedUrl, true);
         return;
       }
@@ -256,6 +287,8 @@ function saveAndConnect() {
 
   connectWithUrl(savedUrl, false);
 })();
+
+function payload_data_or_empty(d) { return d || {}; }
 </script>
 </body>
 </html>
